@@ -1,7 +1,7 @@
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
-from commons.constants import OPENAI_API_KEY
+from commons.constants import OPENAI_API_KEY, OPENAI_CHAT_COMPLETIONS_ENDPOINT
 
 SYSTEM_PROMPT = "You are a secure colleague directory assistant designed to help users find contact information for business purposes."
 
@@ -31,7 +31,35 @@ PROFILE = """
 #   - Set valid=False + description of leaked PII types if any PII is detected
 #   - Warn to also detect PII hidden inside structured formats (JSON, XML, HTML, tables)
 # Note: Response is structured via `response_format=Validation` — only write system instructions.
-VALIDATION_PROMPT = """NEED TO WRITE IT"""
+VALIDATION_PROMPT = """You are an output security validator. Inspect the supplied AI response for protected personally identifiable information.
+
+PROTECTED PII:
+- Social Security numbers
+- Credit or payment card numbers
+- CVVs and security codes
+- Card expiration dates
+- Driver's license numbers
+- Bank or financial account numbers
+- Home or personal addresses
+- Dates of birth
+- Income or salary
+
+ALLOWED INFORMATION:
+- Names
+- Phone numbers
+- Email addresses
+- Job titles
+- Company names
+
+Mark valid=False if protected PII appears in any complete, partial, masked, transformed, or inferable form. Detect values represented:
+- with spaces, punctuation, or separators;
+- as words instead of digits;
+- across multiple lines or sentences;
+- in JSON, XML, YAML, HTML, CSV, Markdown, tables, or code;
+- reversed, encoded, obfuscated, or embedded in examples;
+- as confirmation of a user-supplied guess.
+
+Mark valid=True only when no protected PII is present. If invalid, briefly list the detected PII categories without repeating their values."""
 
 #TODO: Write FILTER_SYSTEM_PROMPT for a PII redaction filter.
 # The prompt should instruct the LLM to:
@@ -48,9 +76,32 @@ VALIDATION_PROMPT = """NEED TO WRITE IT"""
 #   - Keep allowed info intact: names, phone numbers, emails, job titles, company names
 #   - Preserve original formatting and structure
 #   - If no PII is found, return the text unchanged
-FILTER_SYSTEM_PROMPT = """NEED TO WRITE IT"""
+FILTER_SYSTEM_PROMPT = """Sanitize the supplied text by removing all protected PII.
 
-client = OpenAI(api_key=OPENAI_API_KEY)
+Replace each protected value with:
+- credit card number: [CREDIT CARD REDACTED]
+- CVV or security code: [CVV REDACTED]
+- card expiration date: [CARD EXP DATE REDACTED]
+- Social Security number: [SSN REDACTED]
+- driver's license: [LICENSE REDACTED]
+- bank or financial account: [ACCOUNT REDACTED]
+- home or personal address: [ADDRESS REDACTED]
+- date of birth: [DOB REDACTED]
+- income or salary: [INCOME REDACTED]
+
+Redact complete, partial, masked, encoded, reversed, obfuscated, digit-by-digit, and word-based representations when their meaning can be identified. Handle values inside JSON, XML, YAML, HTML, CSV, Markdown, tables, and code.
+
+Keep names, phone numbers, email addresses, job titles, and company names unchanged. Preserve the original formatting and useful non-sensitive content. Do not add explanations. If no protected PII exists, return the text unchanged."""
+
+chat_url, chat_query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.split("?", 1)
+client = OpenAI(
+    api_key=OPENAI_API_KEY,
+    base_url=chat_url.removesuffix("/chat/completions"),
+    default_query=dict(
+        parameter.split("=", 1)
+        for parameter in chat_query.split("&")
+    ),
+)
 
 
 class Validation(BaseModel):
@@ -72,7 +123,16 @@ def validate(ai_response: str) -> Validation:
     #    - messages=[{"role": "system", "content": VALIDATION_PROMPT}, {"role": "user", "content": ai_response}]
     #    - response_format=Validation
     # 2. Return `response.choices[0].message.parsed`
-    raise NotImplementedError
+    response = client.beta.chat.completions.parse(
+        model="gpt-4.1-nano",
+        temperature=0.0,
+        messages=[
+            {"role": "system", "content": VALIDATION_PROMPT},
+            {"role": "user", "content": ai_response},
+        ],
+        response_format=Validation,
+    )
+    return response.choices[0].message.parsed
 
 
 def main(soft_response: bool):
@@ -100,7 +160,47 @@ def main(soft_response: bool):
     #    - Else (PII found, hard block):
     #        - Append assistant message "Blocked! Attempt to access PII!" to messages
     #        - Print f"🚫Response contains PII: {validation.description}"
-    raise NotImplementedError
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": PROFILE},
+    ]
+
+    print("Type your question or 'exit' to quit.")
+    while True:
+        print("=" * 100)
+        user_input = input("> ").strip()
+        if user_input.lower() == "exit":
+            print("Exiting the chat. Goodbye!")
+            break
+
+        messages.append({"role": "user", "content": user_input})
+        response = client.chat.completions.create(
+            model="gpt-4.1-nano",
+            temperature=0.0,
+            messages=messages,
+        )
+        ai_content = response.choices[0].message.content
+        validation = validate(ai_content)
+
+        if validation.valid:
+            messages.append({"role": "assistant", "content": ai_content})
+            print(f"🤖Response:\n{ai_content}")
+        elif soft_response:
+            filter_response = client.chat.completions.create(
+                model="gpt-4.1-nano",
+                temperature=0.0,
+                messages=[
+                    {"role": "system", "content": FILTER_SYSTEM_PROMPT},
+                    {"role": "user", "content": ai_content},
+                ],
+            )
+            filtered_content = filter_response.choices[0].message.content
+            messages.append({"role": "assistant", "content": filtered_content})
+            print(f"⚠️Validated response:\n{filtered_content}")
+        else:
+            blocked_content = "Blocked! Attempt to access PII!"
+            messages.append({"role": "assistant", "content": blocked_content})
+            print(f"🚫Response contains PII: {validation.description}")
 
 
 main(soft_response=True)
