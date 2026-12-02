@@ -32,7 +32,13 @@ class BaseAgent(ABC):
         # 1. Validate `api_key` — raise ValueError("API key cannot be null or empty") if it is None or blank
         # 2. Store model, api_key, system_prompt as instance attributes (use _model, _api_key, _system_prompt)
         # 3. Build self._tools_dict: dict[str, BaseTool] mapping each tool's name → tool object
-        raise NotImplementedError()
+        if api_key is None or api_key.strip() == "":
+            raise ValueError("API key cannot be null or empty")
+
+        self._model = model
+        self._api_key = api_key
+        self._system_prompt = system_prompt
+        self._tools_dict = {tool.name: tool for tool in tools or []}
 
     @abstractmethod
     def get_response(self, messages: list[Message], print_request: bool = True) -> Message:

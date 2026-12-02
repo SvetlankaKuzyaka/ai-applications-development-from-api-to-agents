@@ -21,6 +21,22 @@ def main():
     # 2. Create tools (WebSearchTool, GetUserByIdTool, SearchUsersTool, CreateUserTool, UpdateUserTool, DeleteUserTool)
     # 3. Create OpenAIClient with all tools and SYSTEM_PROMPT, as model can use gpt-5.2
     # 4.. Create Conversation
+    user_client = UserServiceClient()
+    tools = [
+        WebSearchTool(OPENAI_API_KEY),
+        GetUserByIdTool(user_client),
+        SearchUsersTool(user_client),
+        CreateUserTool(user_client),
+        UpdateUserTool(user_client),
+        DeleteUserTool(user_client),
+    ]
+    agent = OpenAIBasedAgent(
+        model="gpt-5.2",
+        api_key=OPENAI_API_KEY,
+        tools=tools,
+        system_prompt=SYSTEM_PROMPT,
+    )
+    conversation = Conversation()
 
     print("Type your question or 'exit' to quit.")
     print("Sample:")
@@ -36,6 +52,15 @@ def main():
         # 1. Add User message to Conversation
         # 2. Call agent with conversation history
         # 3. Add Assistant message to Conversation and print its content
+        if not user_input:
+            continue
+
+        conversation.add_message(
+            Message(role=Role.USER, content=user_input)
+        )
+        response = agent.get_response(conversation.get_messages())
+        conversation.add_message(response)
+        print(response.content)
 
         print("=" * 100)
         print()
