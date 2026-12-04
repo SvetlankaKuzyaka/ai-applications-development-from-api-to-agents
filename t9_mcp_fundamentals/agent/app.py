@@ -20,6 +20,9 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent  # .../ai-applications-develo
 STDIO_SERVER_PATH = PROJECT_ROOT / "t9_mcp_fundamentals" / "mcp_server" / "stdio_server.py"
 
 async def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+
     #TODO:
     # 1. Use `StdioMCPClient` as async context manager with command="python" and args=[str(STDIO_SERVER_PATH)],
     #    assign it to `mcp_client`
@@ -42,7 +45,56 @@ async def main():
     #      - break if input is 'exit'
     #      - append Message(role=Role.USER, content=user_input) to messages
     #      - call `await agent.get_completion(messages)`, append the result to messages
-    raise NotImplementedError()
+    async with StdioMCPClient(
+        command=sys.executable,
+        args=[str(STDIO_SERVER_PATH)],
+        env={**os.environ, "PYTHONPATH": str(PROJECT_ROOT)},
+    ) as mcp_client:
+        print("\n=== Available Resources ===")
+        resources = await mcp_client.get_resources()
+        for resource in resources:
+            print(resource)
+
+        print("\n=== Available Tools ===")
+        tools = await mcp_client.get_tools()
+        for tool in tools:
+            print(json.dumps(tool, indent=2))
+
+        agent = AgentMCPFundamentals(
+            api_key=OPENAI_API_KEY,
+            model="gpt-5.2",
+            tools=tools,
+            mcp_client=mcp_client,
+        )
+        messages = [
+            Message(role=Role.SYSTEM, content=SYSTEM_PROMPT),
+        ]
+
+        print("\n=== Available Prompts ===")
+        prompts = await mcp_client.get_prompts()
+        for prompt in prompts:
+            print(prompt)
+            content = await mcp_client.get_prompt(prompt.name)
+            print(content)
+            messages.append(
+                Message(
+                    role=Role.USER,
+                    content=(
+                        f"## Prompt provided by MCP server:\n"
+                        f"{prompt.description}\n{content}"
+                    ),
+                )
+            )
+
+        print("MCP-based Agent is ready! Type your query or 'exit' to exit.")
+        while True:
+            user_input = input("\n> ").strip()
+            if user_input.lower() == "exit":
+                break
+
+            messages.append(Message(role=Role.USER, content=user_input))
+            ai_message = await agent.get_completion(messages)
+            messages.append(ai_message)
 
 
 if __name__ == "__main__":

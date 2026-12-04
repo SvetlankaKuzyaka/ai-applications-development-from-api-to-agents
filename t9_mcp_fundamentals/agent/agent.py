@@ -1,9 +1,11 @@
 import json
 from collections import defaultdict
 from typing import Any
+from urllib.parse import parse_qsl
 
 from openai import AsyncOpenAI
 
+from commons.constants import OPENAI_CHAT_COMPLETIONS_ENDPOINT
 from commons.models.message import Message
 from commons.models.role import Role
 from t9_mcp_fundamentals.agent.mcp_clients.base import MCPClient
@@ -16,7 +18,12 @@ class AgentMCPFundamentals:
         self.model=model
         self.tools = tools
         self.mcp_client = mcp_client
-        self.openai = AsyncOpenAI(api_key=api_key)
+        endpoint, _, query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.partition("?")
+        self.openai = AsyncOpenAI(
+            api_key=api_key,
+            base_url=endpoint.removesuffix("/chat/completions"),
+            default_query=dict(parse_qsl(query)),
+        )
 
     def _collect_tool_calls(self, tool_deltas):
         """Convert streaming tool call deltas to complete tool calls"""
@@ -93,7 +100,14 @@ class AgentMCPFundamentals:
                 #   - content=str(tool_result)
                 #   - tool_call_id=tool_call["id"]
                 # 3. Append created message to `messages`
-                raise NotImplementedError()
+                tool_result = await self.mcp_client.call_tool(tool_name, tool_args)
+                messages.append(
+                    Message(
+                        role=Role.TOOL,
+                        content=str(tool_result),
+                        tool_call_id=tool_call["id"],
+                    )
+                )
             except Exception as e:
                 error_msg = f"Error: {e}"
                 print(f"Error: {error_msg}")

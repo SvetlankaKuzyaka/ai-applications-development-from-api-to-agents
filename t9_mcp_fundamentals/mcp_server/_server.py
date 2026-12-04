@@ -1,3 +1,5 @@
+import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -13,6 +15,13 @@ from commons.user_service.user_info import UserSearchRequest, UserCreate, UserUp
 #       - log_level="DEBUG"
 # 2. Create UserClient
 
+mcp = FastMCP(
+    name="users-management-mcp-server",
+    host="0.0.0.0",
+    port=8005,
+    log_level="DEBUG",
+)
+user_client = UserServiceClient()
 
 # ==================== TOOLS ====================
 #TODO:
@@ -43,6 +52,37 @@ from commons.user_service.user_info import UserSearchRequest, UserCreate, UserUp
 #       - applies `user_id: int, user_update_model: UserUpdate`
 #       - call UserClient `update_user` and return its result
 
+@mcp.tool()
+async def get_user_by_id(user_id: int) -> str:
+    """Provides full user information by user_id"""
+    return user_client.get_user(user_id)
+
+
+@mcp.tool()
+async def delete_user(user_id: int) -> str:
+    """Deletes user by user_id"""
+    return user_client.delete_user(user_id)
+
+
+@mcp.tool()
+async def search_user(search_user_request: UserSearchRequest) -> str:
+    """Searches for users by name, surname, email and gender"""
+    with redirect_stdout(sys.stderr):
+        return user_client.search_users(**search_user_request.model_dump())
+
+
+@mcp.tool()
+async def add_user(user_create_model: UserCreate) -> str:
+    """Adds new user into the system"""
+    return user_client.add_user(user_create_model)
+
+
+@mcp.tool()
+async def update_user(user_id: int, user_update_model: UserUpdate) -> str:
+    """Updates user by user_id"""
+    return user_client.update_user(user_id, user_update_model)
+
+
 # ==================== MCP RESOURCES ====================
 
 #TODO:
@@ -53,10 +93,11 @@ from commons.user_service.user_info import UserSearchRequest, UserCreate, UserUp
 # Mark as `@mcp.resource` with:
 #   - uri = "users-management://flow-diagram"
 #   - mime_type="image/png"
+@mcp.resource("users-management://flow-diagram", mime_type="image/png")
 async def get_flow_diagram() -> bytes:
     """The Users Management Service flow diagram as PNG image"""
 
-    image_path = Path(__file__).parent / "flow.png"
+    image_path = Path(__file__).parent.parent / "flow.png"
 
     if not image_path.exists():
         raise FileNotFoundError("flow.png not found")
@@ -72,6 +113,7 @@ async def get_flow_diagram() -> bytes:
 # ---
 # You need to mark as `@mcp.prompt()` two methods below
 
+@mcp.prompt()
 async def user_search_assistant_prompt() -> str:
     """Helps users formulate effective search queries"""
     return """
@@ -124,6 +166,7 @@ When helping users search, suggest multiple search strategies and explain
 why certain approaches might be more effective for their goals.
 """
 
+@mcp.prompt()
 async def user_profile_creation_prompt() -> str:
     """Guides creation of realistic user profiles"""
     return """
