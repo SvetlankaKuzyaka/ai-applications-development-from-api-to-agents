@@ -131,7 +131,7 @@ async def lifespan(app: FastAPI):
 
     agent = UMSAgent(
         api_key=os.getenv("OPENAI_API_KEY", OPENAI_API_KEY),
-        model="gpt-4.1-mini",
+        model="gpt-5.2",
         tools=tools,
     )
     redis_client = redis.Redis(

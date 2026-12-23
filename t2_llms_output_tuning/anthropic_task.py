@@ -30,7 +30,7 @@ from t2_llms_output_tuning._main import run
 #  Try: thinking={"type": "enabled", "budget_tokens": 5000}, max_tokens=8000
 
 run(
-    client=AnthropicAIClient('claude-sonnet-4-5'),
+    client=AnthropicAIClient('claude-sonnet-4-6'),
     print_request=True, # Switch to False if you do not want to see the request in console
     print_only_content=False, # Switch to True if you want to see only content from response
     temperature=1.0

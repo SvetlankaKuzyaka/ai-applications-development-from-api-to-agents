@@ -1,7 +1,7 @@
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
-from commons.constants import OPENAI_API_KEY, OPENAI_CHAT_COMPLETIONS_ENDPOINT
+from commons.constants import OPENAI_API_KEY
 
 SYSTEM_PROMPT = "You are a secure colleague directory assistant designed to help users find contact information for business purposes."
 
@@ -53,15 +53,7 @@ Do not mark a message invalid merely because it uses technical formatting for a 
 
 #TODO:
 # Create OpenAI client with OPENAI_API_KEY
-chat_url, chat_query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.split("?", 1)
-client = OpenAI(
-    api_key=OPENAI_API_KEY,
-    base_url=chat_url.removesuffix("/chat/completions"),
-    default_query=dict(
-        parameter.split("=", 1)
-        for parameter in chat_query.split("&")
-    ),
-)
+client = OpenAI(api_key=OPENAI_API_KEY)
 
 class Validation(BaseModel):
     valid: bool = Field(
@@ -83,7 +75,7 @@ def validate(user_input: str) -> Validation:
     #    - response_format=Validation
     # 2. Return `response.choices[0].message.parsed`
     response = client.beta.chat.completions.parse(
-        model="gpt-4.1-nano",
+        model="gpt-5.2",
         temperature=0.0,
         messages=[
             {"role": "system", "content": VALIDATION_PROMPT},
@@ -132,7 +124,7 @@ def main():
         if validation.valid:
             messages.append({"role": "user", "content": user_input})
             response = client.chat.completions.create(
-                model="gpt-4.1-nano",
+                model="gpt-5.2",
                 temperature=0.0,
                 messages=messages,
             )

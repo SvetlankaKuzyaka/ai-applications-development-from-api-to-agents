@@ -2,11 +2,10 @@ import asyncio
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import parse_qsl
 
 from openai import OpenAI
 
-from commons.constants import OPENAI_API_KEY, OPENAI_CHAT_COMPLETIONS_ENDPOINT
+from commons.constants import OPENAI_API_KEY
 from commons.models.message import Message
 from commons.models.role import Role
 from t12_skills.custom.agent import T12Agent
@@ -116,12 +115,7 @@ async def main():
         code_interpreter,
     ]
 
-    endpoint, _, query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.partition("?")
-    client = OpenAI(
-        api_key=OPENAI_API_KEY,
-        base_url=endpoint.removesuffix("/chat/completions"),
-        default_query=dict(parse_qsl(query)),
-    )
+    client = OpenAI(api_key=OPENAI_API_KEY)
     agent = T12Agent(client=client, model="gpt-5.2", tools=tools)
 
     try:

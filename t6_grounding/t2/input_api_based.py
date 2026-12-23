@@ -4,7 +4,7 @@ from typing import Any
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
-from commons.constants import OPENAI_API_KEY, OPENAI_CHAT_COMPLETIONS_ENDPOINT
+from commons.constants import OPENAI_API_KEY
 from t6_grounding.user_service_client import UserServiceClient
 
 #TODO:
@@ -107,15 +107,7 @@ class SearchRequests(BaseModel):
     )
 
 
-chat_url, chat_query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.split("?", 1)
-llm_client = OpenAI(
-    api_key=OPENAI_API_KEY,
-    base_url=chat_url.removesuffix("/chat/completions"),
-    default_query=dict(
-        parameter.split("=", 1)
-        for parameter in chat_query.split("&")
-    ),
-)
+llm_client = OpenAI(api_key=OPENAI_API_KEY)
 
 user_client = UserServiceClient()
 
@@ -144,7 +136,7 @@ def retrieve_context(user_question: str) -> list[dict[str, Any]]:
         {"role": "user", "content": user_question},
     ]
     response = llm_client.beta.chat.completions.parse(
-        model="gpt-4.1-nano",
+        model="gpt-5.2",
         temperature=0.0,
         messages=messages,
         response_format=SearchRequests,
@@ -197,7 +189,7 @@ def generate_answer(augmented_prompt: str) -> str:
         {"role": "user", "content": augmented_prompt},
     ]
     response = llm_client.chat.completions.create(
-        model="gpt-4o-mini",
+        model="gpt-5.2",
         temperature=0.0,
         messages=messages,
     )

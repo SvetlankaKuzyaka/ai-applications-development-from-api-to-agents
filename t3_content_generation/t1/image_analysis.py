@@ -47,7 +47,7 @@ main(
     #   or
     #   - f"data:image/jpeg;base64,{_encode_image('banner.png')}"
 
-    model_name="gpt-4o-mini",
+    model_name="gpt-5.2",
     img_urls=[
         "https://a-z-animals.com/media/2019/11/Elephant-male-1024x535.jpg",
         f"data:image/png;base64,{_encode_image('logo.png')}"

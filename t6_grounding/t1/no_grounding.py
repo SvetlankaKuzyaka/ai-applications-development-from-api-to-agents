@@ -3,7 +3,7 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-from commons.constants import OPENAI_API_KEY, OPENAI_CHAT_COMPLETIONS_ENDPOINT
+from commons.constants import OPENAI_API_KEY
 from t6_grounding.user_service_client import UserServiceClient
 
 #TODO:
@@ -91,15 +91,7 @@ class TokenTracker:
         }
 
 
-chat_url, chat_query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.split("?", 1)
-llm_client = AsyncOpenAI(
-    api_key=OPENAI_API_KEY,
-    base_url=chat_url.removesuffix("/chat/completions"),
-    default_query=dict(
-        parameter.split("=", 1)
-        for parameter in chat_query.split("&")
-    ),
-)
+llm_client = AsyncOpenAI(api_key=OPENAI_API_KEY)
 
 token_tracker = TokenTracker()
 
@@ -141,7 +133,7 @@ async def generate_response(system_prompt: str, user_message: str) -> str:
         {"role": "user", "content": user_message},
     ]
     response = await llm_client.chat.completions.create(
-        model="gpt-4.1-nano",
+        model="gpt-5.2",
         temperature=0.0,
         messages=messages,
     )

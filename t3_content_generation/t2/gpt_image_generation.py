@@ -1,8 +1,7 @@
+import base64
 from datetime import datetime
 
-import requests
-
-from commons.constants import OPENAI_API_KEY, OPENAI_HOST
+from commons.constants import OPENAI_HOST
 from t3_content_generation._openai_client import OpenAIClientT3
 
 
@@ -36,38 +35,27 @@ def main(model_name: str, request: str):
     # 4. Decode it with base64.b64decode and assign to `image_bytes` variable
     # 5. Create filename as `f"{datetime.now()}.png"` ({current datetime}.png)
     # 6. open filename (wb) and write `image_bytes`
-    client = OpenAIClientT3(f"{OPENAI_HOST}/openai/deployments/gpt-image-1.5-2025-12-16/chat/completions")
+    client = OpenAIClientT3(f"{OPENAI_HOST}/v1/images/generations")
 
     response = client.call(
+        print_response=False,
         model=model_name,
-        messages=[
-            {
-            "role": "user",
-            "content": request}
-        ],
+        prompt=request,
     )
 
-    image_url = response["choices"][0]["message"]["custom_content"]["attachments"][0]["url"]
-    image_response = requests.get(
-        f"{OPENAI_HOST}/v1/{image_url}",
-        headers={
-            "Api-Key": OPENAI_API_KEY,
-            "Authorization": f"Bearer {OPENAI_API_KEY}",
-        },
-    )
-    if image_response.status_code != 200:
-        raise Exception(f"HTTP {image_response.status_code}: {image_response.text}")
+    image_base64 = response["data"][0]["b64_json"]
+    image_bytes = base64.b64decode(image_base64)
 
     filename = f"{datetime.now()}.png".replace(":", "-")
     with open(filename, "wb") as image_file:
-        image_file.write(image_response.content)
+        image_file.write(image_bytes)
 
 
 main(
     #TODO:
     # - model_name gpt-image-2
     # - request="Smiling catdog"
-    model_name="gpt-image-1.5",
+    model_name="gpt-image-2.6-sunburst",
     request="Smiling catdog"
 )
 

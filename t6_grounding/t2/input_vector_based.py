@@ -6,11 +6,7 @@ from langchain_core.documents import Document
 from langchain_openai import OpenAIEmbeddings
 from openai import OpenAI
 
-from commons.constants import (
-    OPENAI_API_KEY,
-    OPENAI_CHAT_COMPLETIONS_ENDPOINT,
-    OPENAI_EMBEDDINGS_ENDPOINT,
-)
+from commons.constants import OPENAI_API_KEY
 from t6_grounding.user_service_client import UserServiceClient
 
 #TODO:
@@ -65,15 +61,7 @@ class UserRAG:
         # - self._llm_client = OpenAI(api_key=OPENAI_API_KEY)
         # - self.vectorstore = None
         self.embeddings = embeddings
-        chat_url, chat_query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.split("?", 1)
-        self._llm_client = OpenAI(
-            api_key=OPENAI_API_KEY,
-            base_url=chat_url.removesuffix("/chat/completions"),
-            default_query=dict(
-                parameter.split("=", 1)
-                for parameter in chat_query.split("&")
-            ),
-        )
+        self._llm_client = OpenAI(api_key=OPENAI_API_KEY)
         self.vectorstore = None
 
     async def __aenter__(self):
@@ -186,7 +174,7 @@ class UserRAG:
             {"role": "user", "content": augmented_prompt},
         ]
         response = self._llm_client.chat.completions.create(
-            model="gpt-4o-mini",
+            model="gpt-5.2",
             temperature=0.0,
             messages=messages,
         )
@@ -212,16 +200,10 @@ async def main():
     #     2.2.4. Call rag.augment_prompt(user_question, context) → augmented_prompt
     #     2.2.5. Call rag.generate_answer(augmented_prompt) → answer
     #     2.2.6. Print answer
-    embeddings_url, embeddings_query = OPENAI_EMBEDDINGS_ENDPOINT.split("?", 1)
     embeddings = OpenAIEmbeddings(
         model="text-embedding-3-small",
         api_key=OPENAI_API_KEY,
         dimensions=384,
-        base_url=embeddings_url.removesuffix("/embeddings"),
-        default_query=dict(
-            parameter.split("=", 1)
-            for parameter in embeddings_query.split("&")
-        ),
     )
     async with UserRAG(embeddings) as rag:
         print("Query samples:")

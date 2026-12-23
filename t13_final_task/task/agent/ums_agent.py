@@ -2,11 +2,9 @@ import json
 import logging
 from collections import defaultdict
 from typing import AsyncGenerator
-from urllib.parse import parse_qsl
 
 from openai import AsyncOpenAI
 
-from commons.constants import OPENAI_CHAT_COMPLETIONS_ENDPOINT
 from t13_final_task.task.agent.models import Message
 from t13_final_task.task.agent.models import Role
 from t13_final_task.task.agent.guardrail import UMSDataGuardrail
@@ -34,12 +32,7 @@ class UMSAgent:
         self.tools = {tool.name: tool for tool in tools}
         self._tools_schemas = [tool.schema for tool in tools] if tools else []
         self.model = model
-        endpoint, _, query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.partition("?")
-        self.async_openai = AsyncOpenAI(
-            api_key=api_key,
-            base_url=endpoint.removesuffix("/chat/completions"),
-            default_query=dict(parse_qsl(query)),
-        )
+        self.async_openai = AsyncOpenAI(api_key=api_key)
         self.guardrail = UMSDataGuardrail()
 
     async def response(self, messages: list[Message]) -> Message:

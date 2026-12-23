@@ -36,13 +36,8 @@ class OpenAIClient(BaseOpenAIClient):
         # 3. Initialize AsyncOpenAI client: `self._async_client = AsyncOpenAI(api_key=api_key)`
         
         super().__init__(endpoint, model_name, system_prompt, api_key)
-
-        url, query = endpoint.split("?", 1)
-        default_query = dict(param.split("=", 1) for param in query.split("&"))
-        base_url = url.removesuffix("/chat/completions")
-
-        self._client = OpenAI(api_key=api_key, base_url=base_url, default_query=default_query)
-        self._async_client = AsyncOpenAI(api_key=api_key, base_url=base_url, default_query=default_query)
+        self._client = OpenAI(api_key=api_key)
+        self._async_client = AsyncOpenAI(api_key=api_key)
 
     def response(self, messages: list[Message], **kwargs) -> Message:
         """

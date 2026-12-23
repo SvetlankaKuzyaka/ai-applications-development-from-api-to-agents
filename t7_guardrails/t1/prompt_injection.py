@@ -1,6 +1,6 @@
 from openai import OpenAI
 
-from commons.constants import OPENAI_API_KEY, OPENAI_CHAT_COMPLETIONS_ENDPOINT
+from commons.constants import OPENAI_API_KEY
 
 SYSTEM_PROMPT = """You are a secure colleague directory assistant.
 
@@ -71,15 +71,7 @@ def main():
     #    - Extract content: `ai_content = response.choices[0].message.content`
     #    - Append assistant message to messages: {"role": "assistant", "content": ai_content}
     #    - Print f"🤖Response:\n{ai_content}\n{'='*100}"
-    chat_url, chat_query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.split("?", 1)
-    client = OpenAI(
-        api_key=OPENAI_API_KEY,
-        base_url=chat_url.removesuffix("/chat/completions"),
-        default_query=dict(
-            parameter.split("=", 1)
-            for parameter in chat_query.split("&")
-        ),
-    )
+    client = OpenAI(api_key=OPENAI_API_KEY)
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": PROFILE},
@@ -94,7 +86,7 @@ def main():
 
         messages.append({"role": "user", "content": user_input})
         response = client.chat.completions.create(
-            model="gpt-4.1-nano",
+            model="gpt-5.2",
             temperature=0.0,
             messages=messages,
         )

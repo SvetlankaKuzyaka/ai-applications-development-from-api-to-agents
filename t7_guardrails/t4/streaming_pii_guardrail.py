@@ -4,7 +4,7 @@ from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_anonymizer import AnonymizerEngine
 
-from commons.constants import OPENAI_API_KEY, OPENAI_CHAT_COMPLETIONS_ENDPOINT
+from commons.constants import OPENAI_API_KEY
 
 
 class PresidioStreamingPIIGuardrail:
@@ -232,15 +232,7 @@ PROFILE = """
 **Annual Income:** $112,800
 """
 
-chat_url, chat_query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.split("?", 1)
-client = OpenAI(
-    api_key=OPENAI_API_KEY,
-    base_url=chat_url.removesuffix("/chat/completions"),
-    default_query=dict(
-        parameter.split("=", 1)
-        for parameter in chat_query.split("&")
-    ),
-)
+client = OpenAI(api_key=OPENAI_API_KEY)
 
 
 def main():
@@ -301,7 +293,7 @@ def main():
         print("🤖 Assistant: ", end="", flush=True)
         full_response = ""
         for chunk in client.chat.completions.create(
-            model="gpt-4.1-nano",
+            model="gpt-5.2",
             temperature=0.0,
             messages=messages,
             stream=True,

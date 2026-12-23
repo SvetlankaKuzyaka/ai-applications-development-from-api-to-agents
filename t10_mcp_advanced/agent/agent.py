@@ -1,11 +1,9 @@
 import json
 from collections import defaultdict
 from typing import Any
-from urllib.parse import parse_qsl
 
 from openai import AsyncOpenAI
 
-from commons.constants import OPENAI_CHAT_COMPLETIONS_ENDPOINT
 from commons.models.message import Message
 from commons.models.role import Role
 from t10_mcp_advanced.agent.clients.custom_mcp_client import CustomMCPClient
@@ -25,12 +23,7 @@ class CustomAgentMCP:
         self.model = model
         self.tools = tools
         self.tool_name_client_map = tool_name_client_map
-        endpoint, _, query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.partition("?")
-        self.openai = AsyncOpenAI(
-            api_key=api_key,
-            base_url=endpoint.removesuffix("/chat/completions"),
-            default_query=dict(parse_qsl(query)),
-        )
+        self.openai = AsyncOpenAI(api_key=api_key)
 
     def _collect_tool_calls(self, tool_deltas):
         """Convert streaming tool call deltas to complete tool calls"""

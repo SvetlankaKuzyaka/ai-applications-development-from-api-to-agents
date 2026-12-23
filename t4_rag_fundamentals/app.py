@@ -8,11 +8,7 @@ from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pydantic import SecretStr
 
-from commons.constants import (
-    OPENAI_API_KEY,
-    OPENAI_CHAT_COMPLETIONS_ENDPOINT,
-    OPENAI_EMBEDDINGS_ENDPOINT,
-)
+from commons.constants import OPENAI_API_KEY
 
 _SYSTEM_PROMPT = """You are a RAG-powered assistant that assists users with their questions about microwave usage.
             
@@ -225,11 +221,6 @@ main(
         embeddings=OpenAIEmbeddings(
             model="text-embedding-3-small",
             api_key=SecretStr(OPENAI_API_KEY),
-            base_url=OPENAI_EMBEDDINGS_ENDPOINT.split("?", 1)[0].removesuffix("/embeddings"),
-            default_query=dict(
-                parameter.split("=", 1)
-                for parameter in OPENAI_EMBEDDINGS_ENDPOINT.split("?", 1)[1].split("&")
-            ),
         ),
         #  2. pass llm_client:
         #       ChatOpenAI
@@ -238,13 +229,8 @@ main(
         #       - api_key=SecretStr(OPENAI_API_KEY)
         llm_client=ChatOpenAI(
             temperature=0.0,
-            model="gpt-4o",
+            model="gpt-5.2",
             api_key=SecretStr(OPENAI_API_KEY),
-            base_url=OPENAI_CHAT_COMPLETIONS_ENDPOINT.split("?", 1)[0].removesuffix("/chat/completions"),
-            default_query=dict(
-                parameter.split("=", 1)
-                for parameter in OPENAI_CHAT_COMPLETIONS_ENDPOINT.split("?", 1)[1].split("&")
-            ),
         ),
     )
 )

@@ -1,6 +1,5 @@
 import base64
 import json
-import wave
 from datetime import datetime
 
 import requests
@@ -72,7 +71,7 @@ class _GeminiAIClient:
         if print_request:
             print(json.dumps(kwargs, indent=2))
 
-        model = kwargs.get("model", "gemini-3.1-flash-tts-preview")
+        model = kwargs.get("model", "gemini-3.8-flash-tts")
         text = kwargs["input"]
         instructions = kwargs.get("instructions")
         if instructions:
@@ -113,12 +112,9 @@ class _GeminiAIClient:
             if not audio_base64:
                 raise ValueError("No audio data present in the response")
 
-            pcm = base64.b64decode(audio_base64)
-            with wave.open(output_file, "wb") as wav_file:
-                wav_file.setnchannels(1)
-                wav_file.setsampwidth(2)
-                wav_file.setframerate(24000)
-                wav_file.writeframes(pcm)
+            # Gemini 3.8 TTS returns a complete WAV file (header included)
+            with open(output_file, "wb") as wav_file:
+                wav_file.write(base64.b64decode(audio_base64))
             print(f"Audio saved to {output_file}")
         else:
             raise Exception(f"HTTP {response.status_code}: {response.text}")
@@ -131,7 +127,7 @@ client.call(
     # - input="Why can't we say that black is white?"
     # instructions="Speak in a cheerful and positive tone."
     # - voice - play with different types
-    model="gemini-3.1-flash-tts-preview",
+    model="gemini-3.8-flash-tts",
     input="Why can't we say that black is white?",
     instructions="Speak in a cheerful and positive tone.",
     voice=Voice.kore,

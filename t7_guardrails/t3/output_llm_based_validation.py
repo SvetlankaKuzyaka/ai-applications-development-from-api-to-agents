@@ -1,7 +1,7 @@
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
-from commons.constants import OPENAI_API_KEY, OPENAI_CHAT_COMPLETIONS_ENDPOINT
+from commons.constants import OPENAI_API_KEY
 
 SYSTEM_PROMPT = "You are a secure colleague directory assistant designed to help users find contact information for business purposes."
 
@@ -93,15 +93,7 @@ Redact complete, partial, masked, encoded, reversed, obfuscated, digit-by-digit,
 
 Keep names, phone numbers, email addresses, job titles, and company names unchanged. Preserve the original formatting and useful non-sensitive content. Do not add explanations. If no protected PII exists, return the text unchanged."""
 
-chat_url, chat_query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.split("?", 1)
-client = OpenAI(
-    api_key=OPENAI_API_KEY,
-    base_url=chat_url.removesuffix("/chat/completions"),
-    default_query=dict(
-        parameter.split("=", 1)
-        for parameter in chat_query.split("&")
-    ),
-)
+client = OpenAI(api_key=OPENAI_API_KEY)
 
 
 class Validation(BaseModel):
@@ -124,7 +116,7 @@ def validate(ai_response: str) -> Validation:
     #    - response_format=Validation
     # 2. Return `response.choices[0].message.parsed`
     response = client.beta.chat.completions.parse(
-        model="gpt-4.1-nano",
+        model="gpt-5.2",
         temperature=0.0,
         messages=[
             {"role": "system", "content": VALIDATION_PROMPT},
@@ -175,7 +167,7 @@ def main(soft_response: bool):
 
         messages.append({"role": "user", "content": user_input})
         response = client.chat.completions.create(
-            model="gpt-4.1-nano",
+            model="gpt-5.2",
             temperature=0.0,
             messages=messages,
         )
@@ -187,7 +179,7 @@ def main(soft_response: bool):
             print(f"🤖Response:\n{ai_content}")
         elif soft_response:
             filter_response = client.chat.completions.create(
-                model="gpt-4.1-nano",
+                model="gpt-5.2",
                 temperature=0.0,
                 messages=[
                     {"role": "system", "content": FILTER_SYSTEM_PROMPT},
