@@ -1,7 +1,8 @@
 import asyncio
 import json
-import os
+import sys
 
+from commons.constants import OPENAI_API_KEY
 from commons.models.message import Message
 from commons.models.role import Role
 from t10_mcp_advanced.agent.agent import CustomAgentMCP
@@ -20,20 +21,23 @@ async def _collect_tools(
         print(f"{json.dumps(tool, indent=2)}")
 
 async def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+
     tools: list[dict] = []
     tool_name_client_map: dict[str, MCPClient | CustomMCPClient] = {}
 
     #TODO:
     # Test it later with implemented CustomMCPClient
 
-    ums_mcp_client = await MCPClient.create("http://localhost:8006/mcp")
+    ums_mcp_client = await CustomMCPClient.create("http://localhost:8006/mcp")
     await _collect_tools(ums_mcp_client, tools, tool_name_client_map)
 
     fetch_mcp_client = await CustomMCPClient.create("https://remote.mcpservers.org/fetch/mcp")
     await _collect_tools(fetch_mcp_client, tools, tool_name_client_map)
 
     dial_client = CustomAgentMCP(
-        api_key=os.getenv("OPENAI_API_KEY"),
+        api_key=OPENAI_API_KEY,
         model="gpt-5.2",
         tools=tools,
         tool_name_client_map=tool_name_client_map
