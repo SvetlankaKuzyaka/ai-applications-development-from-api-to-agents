@@ -15,7 +15,7 @@ class McpTool(BaseTool):
     async def _execute(self, arguments: dict[str, Any]) -> str:
         #TODO:
         # 1. Delegate to `self._client.call_tool(self.name, arguments)` (async) and return the result
-        raise NotImplementedError()
+        return await self._client.call_tool(self.name, arguments)
 
     @property
     def name(self) -> str:

@@ -602,7 +602,8 @@
             // Parse the JSON response body — it returns an array of conversation summary objects,
             // each containing id, title, message_count, created_at, updated_at.
             // Store the result in a local "conversations" variable used by the rendering logic below.
-            const conversations = [];
+            const response = await fetch(`${API_URL}/conversations`);
+            const conversations = await response.json();
 
             conversationsList.innerHTML = '';
 
@@ -670,6 +671,13 @@
             // Parse the JSON response body — it returns the full conversation object including a "messages" array.
             // Set currentConversationId to the given conversationId.
             // Populate conversationHistory from conversation.messages (default to empty array if missing).
+            const response = await fetch(`${API_URL}/conversations/${conversationId}`);
+            if (!response.ok) {
+                throw new Error(`Failed to load conversation: ${response.status}`);
+            }
+            const conversation = await response.json();
+            currentConversationId = conversationId;
+            conversationHistory = conversation.messages || [];
 
             updateActiveConversation();
             renderMessages();
@@ -782,6 +790,12 @@
             // TODO:
             // Send a DELETE request to API_URL + "/conversations/" + conversationId.
             // If the response is not ok, throw an error.
+            const response = await fetch(`${API_URL}/conversations/${conversationId}`, {
+                method: 'DELETE'
+            });
+            if (!response.ok) {
+                throw new Error(`Failed to delete conversation: ${response.status}`);
+            }
 
             if (conversationId === currentConversationId) {
                 currentConversationId = null;
@@ -858,6 +872,22 @@
             // If the response is not ok, throw an error.
             // Parse the JSON response and set currentConversationId from the returned conversation's id.
             // Call loadConversations() to refresh the sidebar.
+            if (currentConversationId === null) {
+                const title = userMessage.length > 50
+                    ? userMessage.substring(0, 50) + '...'
+                    : userMessage;
+                const createResponse = await fetch(`${API_URL}/conversations`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ title })
+                });
+                if (!createResponse.ok) {
+                    throw new Error(`Failed to create conversation: ${createResponse.status}`);
+                }
+                const conversation = await createResponse.json();
+                currentConversationId = conversation.id;
+                await loadConversations();
+            }
 
             // TODO (2 — send the chat message):
             // Send a POST request to API_URL + "/conversations/" + currentConversationId + "/chat"
@@ -865,6 +895,14 @@
             //   - message: the usermsg object (role + content)
             //   - stream: true
             // If the response is not ok, throw an error.
+            const response = await fetch(`${API_URL}/conversations/${currentConversationId}/chat`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: usermsg, stream: true })
+            });
+            if (!response.ok) {
+                throw new Error(`Chat request failed: ${response.status}`);
+            }
 
             // TODO (3 — read the SSE stream):
             // Obtain a ReadableStream reader from response.body and a TextDecoder.
@@ -914,6 +952,137 @@
             //     assistant message object.
             //   - If no content was ever received, remove the empty assistant message element.
             //   - Call loadConversations() to refresh the sidebar.
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+
+            let assistantMessage = null;
+            let messageBubble = null;
+            let currentChunkContent = '';
+            let hasReceivedContent = false;
+            let lastContentTime = Date.now();
+            let pendingToolActivity = [];
+            let liveToolEl = null;
+            let receivedConversationId = false;
+            let currentTypingIndicator = null;
+            let buffer = ''; // keeps an SSE line that was split between two network chunks
+
+            const createAssistantBubble = () => {
+                typingIndicator.remove();
+                assistantMessage = addMessage('assistant', '', false, true);
+                messageBubble = assistantMessage.querySelector('.message-bubble');
+            };
+
+            const removeLiveIndicators = () => {
+                if (currentTypingIndicator) {
+                    currentTypingIndicator.remove();
+                    currentTypingIndicator = null;
+                }
+                if (liveToolEl) {
+                    liveToolEl.remove();
+                    liveToolEl = null;
+                }
+            };
+
+            const typingCheckInterval = setInterval(() => {
+                if (Date.now() - lastContentTime > 750 && currentChunkContent && !currentTypingIndicator) {
+                    conversationHistory.push({ role: 'assistant', content: currentChunkContent });
+                    assistantMessage = null;
+                    messageBubble = null;
+                    currentChunkContent = '';
+                    currentTypingIndicator = addMessage('assistant', '', true);
+                }
+            }, 100);
+
+            try {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    buffer += decoder.decode(value, { stream: true });
+                    const lines = buffer.split('\n');
+                    buffer = lines.pop();
+
+                    for (const line of lines) {
+                        if (!line.startsWith('data: ')) continue;
+
+                        const payload = line.slice('data: '.length).trim();
+                        if (payload === '[DONE]') continue;
+
+                        const parsed = JSON.parse(payload);
+
+                        if (parsed.conversation_id && !receivedConversationId) {
+                            receivedConversationId = true;
+                            continue;
+                        }
+
+                        if (parsed.error) {
+                            throw new Error(parsed.error.message || parsed.error);
+                        }
+
+                        if (parsed.tool_activity) {
+                            const activity = parsed.tool_activity;
+                            pendingToolActivity.push(activity);
+
+                            if (!liveToolEl) {
+                                liveToolEl = document.createElement('div');
+                                liveToolEl.className = 'message assistant';
+                                liveToolEl.innerHTML = `
+                                    <div class="message-bubble tool-calling-bubble">
+                                        <div class="tool-calling-spinner"></div>
+                                        <span class="tool-calling-label"></span>
+                                    </div>
+                                `;
+                                messagesContainer.appendChild(liveToolEl);
+                            }
+                            liveToolEl.querySelector('.tool-calling-label').textContent =
+                                activity.type === 'call'
+                                    ? `Calling ${activity.name}...`
+                                    : `${activity.name} responded`;
+                            messagesContainer.scrollTop = messagesContainer.scrollHeight;
+                            continue;
+                        }
+
+                        if (parsed.choices && parsed.choices[0]) {
+                            const content = parsed.choices[0].delta?.content;
+                            lastContentTime = Date.now();
+
+                            if (content) {
+                                removeLiveIndicators();
+                                if (!assistantMessage) {
+                                    createAssistantBubble();
+                                }
+                                currentChunkContent += content;
+                                hasReceivedContent = true;
+                                messageBubble.innerHTML = marked.parse(currentChunkContent);
+                                messagesContainer.scrollTop = messagesContainer.scrollHeight;
+                            } else if (!assistantMessage) {
+                                createAssistantBubble();
+                            }
+                        }
+                    }
+                }
+            } finally {
+                clearInterval(typingCheckInterval);
+                removeLiveIndicators();
+            }
+
+            if (pendingToolActivity.length > 0) {
+                messagesContainer.insertBefore(
+                    createToolHistoryDropdown(pendingToolActivity),
+                    assistantMessage // null appends to the end
+                );
+                messagesContainer.scrollTop = messagesContainer.scrollHeight;
+            }
+
+            if (currentChunkContent) {
+                conversationHistory.push({ role: 'assistant', content: currentChunkContent });
+            }
+            // The bubble is also empty when the text was already flushed by typingCheckInterval
+            if (assistantMessage && (!hasReceivedContent || !currentChunkContent)) {
+                assistantMessage.remove();
+            }
+
+            await loadConversations();
 
         } catch (error) {
             console.error('Error:', error);

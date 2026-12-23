@@ -45,4 +45,12 @@ class ReadSkillTool(BaseTool):
         # 3. If the path does not exist, return an error string indicating the file was not found
         # 4. If the path is not a file (e.g. a directory), return an error string indicating it is not a file
         # 5. Return the file contents via `.read_text(encoding="utf-8")`
-        raise NotImplementedError()
+        relative_path = arguments["path"].lstrip("/")
+        full_path = (self._skills_dir / relative_path).resolve()
+        if not full_path.is_relative_to(self._skills_dir):
+            return f"Error: skill path '{arguments['path']}' is outside the skills directory"
+        if not full_path.exists():
+            return f"Error: file not found: {arguments['path']}"
+        if not full_path.is_file():
+            return f"Error: path is not a file: {arguments['path']}"
+        return full_path.read_text(encoding="utf-8")

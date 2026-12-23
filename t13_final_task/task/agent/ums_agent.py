@@ -2,9 +2,11 @@ import json
 import logging
 from collections import defaultdict
 from typing import AsyncGenerator
+from urllib.parse import parse_qsl
 
 from openai import AsyncOpenAI
 
+from commons.constants import OPENAI_CHAT_COMPLETIONS_ENDPOINT
 from t13_final_task.task.agent.models import Message
 from t13_final_task.task.agent.models import Role
 from t13_final_task.task.agent.guardrail import UMSDataGuardrail
@@ -29,13 +31,22 @@ class UMSAgent:
         # 3. Store `model` in `self.model`
         # 4. Init `self.async_openai = AsyncOpenAI(api_key=api_key)`
         # 5. Init `self.guardrail = UMSDataGuardrail()`
-        raise NotImplementedError()
+        self.tools = {tool.name: tool for tool in tools}
+        self._tools_schemas = [tool.schema for tool in tools] if tools else []
+        self.model = model
+        endpoint, _, query = OPENAI_CHAT_COMPLETIONS_ENDPOINT.partition("?")
+        self.async_openai = AsyncOpenAI(
+            api_key=api_key,
+            base_url=endpoint.removesuffix("/chat/completions"),
+            default_query=dict(parse_qsl(query)),
+        )
+        self.guardrail = UMSDataGuardrail()
 
     async def response(self, messages: list[Message]) -> Message:
         """Non-streaming completion with tool calling support"""
         logger.debug(
             "Creating non-streaming completion",
-            extra={"message": messages, "model": self.model}
+            extra={"message_count": len(messages), "model": self.model}
         )
 
         #TODO:
@@ -47,7 +58,28 @@ class UMSAgent:
         # 5. If `ai_message.tool_calls`: append `ai_message` to `messages`, call `await self._call_tools(ai_message, messages)`,
         #    then `return await self.response(messages)` (recursive call)
         # 6. Return `ai_message`
-        raise NotImplementedError()
+        request_data = {
+            "model": self.model,
+            "messages": [message.to_dict() for message in messages],
+            "tools": self._tools_schemas,
+            "stream": False,
+        }
+        response = await self.async_openai.chat.completions.create(**request_data)
+        response_message = response.choices[0].message
+        ai_message = Message(
+            role=Role.ASSISTANT,
+            content=response_message.content,
+        )
+        if response_message.tool_calls:
+            ai_message.tool_calls = [
+                tool_call.model_dump() for tool_call in response_message.tool_calls
+            ]
+        if ai_message.tool_calls:
+            messages.append(ai_message)
+            await self._call_tools(ai_message, messages)
+            return await self.response(messages)
+        messages.append(ai_message)
+        return ai_message
 
     async def stream_response(self, messages: list[Message]) -> AsyncGenerator[str, None]:
         """
@@ -90,6 +122,85 @@ class UMSAgent:
         #    {"choices": [{"delta": {}, "index": 0, "finish_reason": "stop"}]}
         #    ```
         #    then `yield "data: [DONE]\n\n"`
+        request_data = {
+            "model": self.model,
+            "messages": [message.to_dict() for message in messages],
+            "tools": self._tools_schemas,
+            "stream": True,
+        }
+        stream = await self.async_openai.chat.completions.create(**request_data)
+        content_buffer = ""
+        tool_deltas = []
+
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta.content:
+                content_buffer += delta.content
+                event = {
+                    "choices": [{
+                        "delta": {"content": delta.content},
+                        "index": 0,
+                        "finish_reason": None,
+                    }]
+                }
+                yield f"data: {json.dumps(event)}\n\n"
+            if delta.tool_calls:
+                tool_deltas.extend(delta.tool_calls)
+
+        if tool_deltas:
+            tool_calls = self._collect_tool_calls(tool_deltas)
+            ai_message = Message(
+                role=Role.ASSISTANT,
+                content=content_buffer,
+                tool_calls=tool_calls,
+            )
+            messages.append(ai_message)
+            for tool_call in tool_calls:
+                tool_name = tool_call["function"]["name"]
+                try:
+                    tool_args = json.loads(tool_call["function"]["arguments"])
+                except json.JSONDecodeError:
+                    tool_args = {}
+                event = {
+                    "tool_activity": {
+                        "type": "call",
+                        "name": tool_name,
+                        "arguments": tool_args,
+                    }
+                }
+                yield f"data: {json.dumps(event)}\n\n"
+
+            tool_names = {
+                tool_call["id"]: tool_call["function"]["name"]
+                for tool_call in tool_calls
+            }
+            prev_len = len(messages)
+            await self._call_tools(ai_message, messages)
+            for message in messages[prev_len:]:
+                event = {
+                    "tool_activity": {
+                        "type": "result",
+                        "name": tool_names[message.tool_call_id],
+                        "content": message.content,
+                    }
+                }
+                yield f"data: {json.dumps(event)}\n\n"
+            async for chunk in self.stream_response(messages):
+                yield chunk
+            return
+
+        messages.append(Message(role=Role.ASSISTANT, content=content_buffer))
+        final_event = {
+            "choices": [{
+                "delta": {},
+                "index": 0,
+                "finish_reason": "stop",
+            }]
+        }
+        yield f"data: {json.dumps(final_event)}\n\n"
+        yield "data: [DONE]\n\n"
 
     def _collect_tool_calls(self, tool_deltas):
         """Convert streaming tool call deltas to complete tool calls"""
@@ -102,7 +213,24 @@ class UMSAgent:
         #    - Concatenate `delta.function.arguments` onto `function.arguments` if present
         #    - Set `type` if `delta.type` is present
         # 3. Return `list(tool_dict.values())`
-        raise NotImplementedError()
+        tool_dict = defaultdict(
+            lambda: {
+                "id": None,
+                "function": {"arguments": "", "name": None},
+                "type": None,
+            }
+        )
+        for delta in tool_deltas:
+            item = tool_dict[delta.index]
+            if delta.id:
+                item["id"] = delta.id
+            if delta.function.name:
+                item["function"]["name"] = delta.function.name
+            if delta.function.arguments:
+                item["function"]["arguments"] += delta.function.arguments
+            if delta.type:
+                item["type"] = delta.type
+        return list(tool_dict.values())
 
     async def _call_tools(self, ai_message: Message, messages: list[Message], silent: bool = False):
         """Execute tool calls using MCP client"""
@@ -115,7 +243,20 @@ class UMSAgent:
         #    - Append result to `messages`
         # 4. If the tool is NOT found: append a `Message(role=Role.TOOL, content="Error: ...", tool_call_id=tool_call["id"])`
         #    to `messages` describing that the tool was not found
-        raise NotImplementedError()
+        for tool_call in ai_message.tool_calls:
+            tool_name = tool_call["function"]["name"]
+            arguments = json.loads(tool_call["function"]["arguments"])
+            tool = self.tools.get(tool_name)
+            if tool:
+                result = await tool.execute(tool_call["id"], arguments)
+                result.content = self.guardrail.redact(str(result.content))
+                messages.append(result)
+            else:
+                messages.append(Message(
+                    role=Role.TOOL,
+                    content=f"Error: tool '{tool_name}' not found",
+                    tool_call_id=tool_call["id"],
+                ))
 
         #TODO 2:
         # Implement it ONLY after you started the app

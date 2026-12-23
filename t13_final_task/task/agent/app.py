@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from starlette.middleware.cors import CORSMiddleware
 
+from commons.constants import OPENAI_API_KEY
 from t13_final_task.task.agent.clients.http_mcp_client import HttpMcpClient
 from t13_final_task.task.agent.clients.stdio_mcp_client import StdioMcpClient
 from t13_final_task.task.agent.conversation_manager import ConversationManager
@@ -37,7 +38,26 @@ def _build_available_skills_xml(skills: list[SkillMetadata]) -> str:
     #    - `<allowed-tools>` — only if `skill.allowed_tools` is set; join the list with spaces as text
     # 3. Call `ET.indent(root, space="  ")` to pretty-print the tree
     # 4. Return `ET.tostring(root, encoding="unicode")`
-    raise NotImplementedError()
+    root = ET.Element("available_skills")
+    for skill in skills:
+        skill_element = ET.SubElement(root, "skill", name=skill.name)
+        ET.SubElement(skill_element, "description").text = skill.description
+        if skill.license:
+            ET.SubElement(skill_element, "license").text = skill.license
+        if skill.compatibility:
+            ET.SubElement(
+                skill_element, "compatibility"
+            ).text = skill.compatibility
+        if skill.metadata:
+            metadata = ET.SubElement(skill_element, "metadata")
+            for key, value in skill.metadata.items():
+                ET.SubElement(metadata, key).text = str(value)
+        if skill.allowed_tools:
+            ET.SubElement(
+                skill_element, "allowed-tools"
+            ).text = " ".join(skill.allowed_tools)
+    ET.indent(root, space="  ")
+    return ET.tostring(root, encoding="unicode")
 
 
 def build_system_prompt(skills: list[SkillMetadata]) -> str:
@@ -49,7 +69,14 @@ def build_system_prompt(skills: list[SkillMetadata]) -> str:
     #    - When a user request matches a skill, call `read_skill` with the path "/<skill-name>/SKILL.md"
     #      to load its full instructions, then follow them precisely
     #    - Always read the relevant SKILL.md before performing the task
-    raise NotImplementedError()
+    return f"""You are an AI assistant with access to agent skills.
+
+{_build_available_skills_xml(skills)}
+
+How to use skills:
+- When a user request matches a skill, call `read_skill` with the path
+  "/<skill-name>/SKILL.md" to load its full instructions, then follow them precisely.
+- Always read the relevant SKILL.md before performing the task."""
 
 
 # Configure logging
@@ -86,15 +113,50 @@ async def lifespan(app: FastAPI):
     # 7. Create `ConversationManager(agent, redis_client, system_prompt=system_prompt)` and assign
     #    it to the global `conversation_manager`
 
+    skills = load_skills(SKILLS_DIR)
+    system_prompt = build_system_prompt(skills)
+    tools: list[BaseTool] = [ReadSkillTool(skills_dir=SKILLS_DIR)]
+
+    ums_client = await HttpMcpClient.create(
+        os.getenv("UMS_MCP_URL", "http://localhost:8005/mcp")
+    )
+    for tool_model in await ums_client.get_tools():
+        tools.append(McpTool(client=ums_client, mcp_tool_model=tool_model))
+
+    ddg_client = await StdioMcpClient.create(
+        docker_image="khshanovskyi/ddg-mcp-server:latest"
+    )
+    for tool_model in await ddg_client.get_tools():
+        tools.append(McpTool(client=ddg_client, mcp_tool_model=tool_model))
+
+    agent = UMSAgent(
+        api_key=os.getenv("OPENAI_API_KEY", OPENAI_API_KEY),
+        model="gpt-4.1-mini",
+        tools=tools,
+    )
+    redis_client = redis.Redis(
+        host=os.getenv("REDIS_HOST", "localhost"),
+        port=int(os.getenv("REDIS_PORT", "6379")),
+        decode_responses=True,
+    )
+    await redis_client.ping()
+    conversation_manager = ConversationManager(
+        agent,
+        redis_client,
+        system_prompt=system_prompt,
+    )
+
     yield
 
     # Shutdown:
     # 8. Close `redis_client`
+    await redis_client.aclose()
 
 
 app = FastAPI(
     #TODO: add `lifespan` param from above, like:
     # - lifespan=lifespan
+    lifespan=lifespan,
 )
 app.add_middleware(
     #TODO:
@@ -104,6 +166,11 @@ app.add_middleware(
     #   - allow_credentials=True
     #   - allow_methods=["*"]
     #   - allow_headers=["*"]
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -147,7 +214,9 @@ async def create_conversation(request: CreateConversationRequest):
     #TODO:
     # 1. Check if `conversation_manager` is present, if not then raise HTTPException(status_code=503, detail="Service not initialized")
     # 2. return result of `conversation_manager` create conversation with request title (it is async, don't forget about await)
-    raise NotImplementedError()
+    if conversation_manager is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    return await conversation_manager.create_conversation(request.title)
 
 
 @app.get("/conversations")
@@ -157,7 +226,13 @@ async def list_conversations():
     # 1. Check if `conversation_manager` is present, if not then raise HTTPException(status_code=503, detail="Service not initialized")
     # 2. Get conversations list with `conversation_manager` (it is async, don't forget about await)
     # 3. Converts dicts to `ConversationSummary` (iterate through it and create `ConversationSummary(**conv_dict)`) and return the result
-    raise NotImplementedError()
+    if conversation_manager is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    conversations = await conversation_manager.list_conversations()
+    return [
+        ConversationSummary(**conversation)
+        for conversation in conversations
+    ]
 
 
 @app.get("/conversations/{conversation_id}")
@@ -168,7 +243,12 @@ async def get_conversation(conversation_id: str):
     # 2. Fetch the conversation from `conversation_manager` using `conversation_id` (async)
     # 3. If the result is None, raise HTTPException(status_code=404, detail="Conversation not found")
     # 4. Return the conversation
-    raise NotImplementedError()
+    if conversation_manager is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    conversation = await conversation_manager.get_conversation(conversation_id)
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return conversation
 
 
 @app.delete("/conversations/{conversation_id}")
@@ -179,7 +259,12 @@ async def delete_conversation(conversation_id: str):
     # 2. Call `conversation_manager.delete_conversation(conversation_id)` (async) and store the result
     # 3. If the result is falsy (conversation not found), raise HTTPException(status_code=404, detail="Conversation not found")
     # 4. Return a dict with a `message` key confirming successful deletion
-    raise NotImplementedError()
+    if conversation_manager is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    deleted = await conversation_manager.delete_conversation(conversation_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return {"message": "Conversation deleted successfully"}
 
 
 @app.post("/conversations/{conversation_id}/chat")
@@ -195,7 +280,16 @@ async def chat(conversation_id: str, request: ChatRequest):
     #    and store the result
     # 3. If `request.stream` is True, return `StreamingResponse(result, media_type="text/event-stream")`
     # 4. Otherwise return `ChatResponse(**result)`
-    raise NotImplementedError()
+    if conversation_manager is None:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+    result = await conversation_manager.chat(
+        user_message=request.message,
+        conversation_id=conversation_id,
+        stream=request.stream,
+    )
+    if request.stream:
+        return StreamingResponse(result, media_type="text/event-stream")
+    return ChatResponse(**result)
 
 
 if __name__ == "__main__":
