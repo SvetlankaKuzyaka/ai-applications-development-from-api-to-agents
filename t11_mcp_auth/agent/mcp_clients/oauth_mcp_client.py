@@ -42,7 +42,19 @@ class OauthHttpMCPClient(T11MCPClient):
         # 8. Await `self.session.initialize()`, assign to `init_result`,
         #    print `init_result.model_dump_json(indent=2)`
         # 9. Return `self`
-        raise NotImplementedError()
+        await self.token_manager.authenticate()
+        headers = await self.token_manager.auth_headers()
+        http_client = httpx.AsyncClient(headers=headers)
+        self._streams_context = streamable_http_client(
+            self.mcp_server_url,
+            http_client=http_client,
+        )
+        read_stream, write_stream, _ = await self._streams_context.__aenter__()
+        self._session_context = ClientSession(read_stream, write_stream)
+        self.session = await self._session_context.__aenter__()
+        init_result = await self.session.initialize()
+        print(init_result.model_dump_json(indent=2))
+        return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         #TODO:
@@ -50,7 +62,10 @@ class OauthHttpMCPClient(T11MCPClient):
         #    await `self._session_context.__aexit__(exc_type, exc_val, exc_tb)`
         # 2. If `self._streams_context` is set,
         #    await `self._streams_context.__aexit__(exc_type, exc_val, exc_tb)`
-        raise NotImplementedError()
+        if self.session and self._session_context:
+            await self._session_context.__aexit__(exc_type, exc_val, exc_tb)
+        if self._streams_context:
+            await self._streams_context.__aexit__(exc_type, exc_val, exc_tb)
 
     async def get_tools(self) -> list[dict[str, Any]]:
         """Get available tools from MCP server"""
@@ -69,7 +84,20 @@ class OauthHttpMCPClient(T11MCPClient):
         #           }
         #           for tool in tools.tools
         #       ]
-        raise NotImplementedError()
+        if not self.session:
+            raise RuntimeError("MCP client not connected")
+        tools = await self.session.list_tools()
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.inputSchema,
+                },
+            }
+            for tool in tools.tools
+        ]
 
     async def call_tool(self, tool_name: str, tool_args: dict[str, Any]) -> Any:
         """
@@ -83,7 +111,13 @@ class OauthHttpMCPClient(T11MCPClient):
         #       - Print "    🔄 Token expired — refreshing and reconnecting..."
         #       - Await `self._reconnect_with_fresh_token()`
         # 4. Return `await self._do_call_tool(tool_name, tool_args)`
-        raise NotImplementedError()
+        if not self.session:
+            raise RuntimeError("MCP client not connected")
+        print(f"    🔧 Calling `{tool_name}` with {tool_args}")
+        if self.token_manager.is_token_expired():
+            print("    🔄 Token expired — refreshing and reconnecting...")
+            await self._reconnect_with_fresh_token()
+        return await self._do_call_tool(tool_name, tool_args)
 
     async def _do_call_tool(self, tool_name: str, tool_args: dict[str, Any]) -> Any:
         #TODO:
@@ -93,7 +127,17 @@ class OauthHttpMCPClient(T11MCPClient):
         # 3. Get `content = tool_result.content[0]`, print f"    ⚙️: {content}\n"
         # 4. If `content` is an instance of `TextContent`, return `content.text`
         # 5. Return `str(content)`
-        raise NotImplementedError()
+        tool_result: CallToolResult = await self.session.call_tool(
+            tool_name,
+            tool_args,
+        )
+        if not tool_result.content:
+            return "No content returned from tool"
+        content = tool_result.content[0]
+        print(f"    ⚙️: {content}\n")
+        if isinstance(content, TextContent):
+            return content.text
+        return str(content)
 
     async def _reconnect_with_fresh_token(self) -> None:
         """Refresh OAuth token and re-establish the MCP session with the new token"""
@@ -112,4 +156,20 @@ class OauthHttpMCPClient(T11MCPClient):
         # 9. Await `self._session_context.__aenter__()`, assign result to `self.session`
         # 10. Await `self.session.initialize()`
         # 11. Print "    ✅ Reconnected with fresh token"
-        raise NotImplementedError()
+        await self.token_manager.refresh()
+        if self._session_context:
+            await self._session_context.__aexit__(None, None, None)
+        if self._streams_context:
+            await self._streams_context.__aexit__(None, None, None)
+
+        headers = await self.token_manager.auth_headers()
+        http_client = httpx.AsyncClient(headers=headers)
+        self._streams_context = streamable_http_client(
+            self.mcp_server_url,
+            http_client=http_client,
+        )
+        read_stream, write_stream, _ = await self._streams_context.__aenter__()
+        self._session_context = ClientSession(read_stream, write_stream)
+        self.session = await self._session_context.__aenter__()
+        await self.session.initialize()
+        print("    ✅ Reconnected with fresh token")

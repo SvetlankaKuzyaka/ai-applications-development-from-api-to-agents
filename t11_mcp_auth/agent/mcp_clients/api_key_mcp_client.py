@@ -29,7 +29,17 @@ class ApiKeyMCPClient(T11MCPClient):
         # 6. Await `self.session.initialize()`, assign to `init_result`,
         #    print `init_result.model_dump_json(indent=2)`
         # 7. Return `self`
-        raise NotImplementedError()
+        http_client = httpx.AsyncClient(headers={"X-API-Key": self.api_key})
+        self._streams_context = streamable_http_client(
+            self.mcp_server_url,
+            http_client=http_client,
+        )
+        read_stream, write_stream, _ = await self._streams_context.__aenter__()
+        self._session_context = ClientSession(read_stream, write_stream)
+        self.session = await self._session_context.__aenter__()
+        init_result = await self.session.initialize()
+        print(init_result.model_dump_json(indent=2))
+        return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         #TODO:
@@ -37,7 +47,10 @@ class ApiKeyMCPClient(T11MCPClient):
         #    await `self._session_context.__aexit__(exc_type, exc_val, exc_tb)`
         # 2. If `self._streams_context` is set,
         #    await `self._streams_context.__aexit__(exc_type, exc_val, exc_tb)`
-        raise NotImplementedError()
+        if self.session and self._session_context:
+            await self._session_context.__aexit__(exc_type, exc_val, exc_tb)
+        if self._streams_context:
+            await self._streams_context.__aexit__(exc_type, exc_val, exc_tb)
 
     async def get_tools(self) -> list[dict[str, Any]]:
         """Get available tools from MCP server"""
@@ -56,7 +69,20 @@ class ApiKeyMCPClient(T11MCPClient):
         #           }
         #           for tool in tools.tools
         #       ]
-        raise NotImplementedError()
+        if not self.session:
+            raise RuntimeError("MCP client not connected. Call connect() first.")
+        tools = await self.session.list_tools()
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.inputSchema,
+                },
+            }
+            for tool in tools.tools
+        ]
 
     async def call_tool(self, tool_name: str, tool_args: dict[str, Any]) -> Any:
         """Call a specific tool on the MCP server"""
@@ -69,4 +95,14 @@ class ApiKeyMCPClient(T11MCPClient):
         # 5. Get `content = tool_result.content[0]`, print f"    ⚙️: {content}\n"
         # 6. If `content` is an instance of `TextContent`, return `content.text`
         # 7. Return `str(content)`
-        raise NotImplementedError()
+        if not self.session:
+            raise RuntimeError("MCP client not connected. Call connect() first.")
+        print(f"    🔧 Calling `{tool_name}` with {tool_args}")
+        tool_result: CallToolResult = await self.session.call_tool(tool_name, tool_args)
+        if not tool_result.content:
+            return "No content returned from tool"
+        content = tool_result.content[0]
+        print(f"    ⚙️: {content}\n")
+        if isinstance(content, TextContent):
+            return content.text
+        return str(content)

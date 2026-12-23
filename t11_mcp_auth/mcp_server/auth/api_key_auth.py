@@ -18,4 +18,10 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         #       - body: {"error": "Unauthorized", "detail": "Invalid or missing API key"}
         #       - status_code=401
         # 3. Return `await call_next(request)`
-        raise NotImplementedError()
+        api_key = request.headers.get("X-API-Key")
+        if api_key != API_KEY:
+            return JSONResponse(
+                {"error": "Unauthorized", "detail": "Invalid or missing API key"},
+                status_code=401,
+            )
+        return await call_next(request)

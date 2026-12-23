@@ -41,7 +41,10 @@ def _generate_pkce_pair() -> tuple[str, str]:
     # 3. Base64url-encode the digest and strip trailing `=`:
     #       `base64.urlsafe_b64encode(digest).rstrip(b"=").decode()`, assign to `code_challenge`
     # 4. Return `(code_verifier, code_challenge)`
-    raise NotImplementedError()
+    code_verifier = secrets.token_urlsafe(64)
+    digest = hashlib.sha256(code_verifier.encode()).digest()
+    code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+    return code_verifier, code_challenge
 
 
 def _build_auth_url(code_challenge: str, state: str) -> str:
@@ -56,7 +59,16 @@ def _build_auth_url(code_challenge: str, state: str) -> str:
     #       - "code_challenge": code_challenge
     #       - "code_challenge_method": "S256"
     # 2. Return f"{AUTH_ENDPOINT}?{urlencode(params)}"
-    raise NotImplementedError()
+    params = {
+        "response_type": "code",
+        "client_id": CLIENT_ID,
+        "redirect_uri": REDIRECT_URI,
+        "scope": "openid profile",
+        "state": state,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+    }
+    return f"{AUTH_ENDPOINT}?{urlencode(params)}"
 
 
 # ==================== LOCAL CALLBACK SERVER ====================
@@ -127,7 +139,19 @@ async def _exchange_code_for_tokens(code: str, code_verifier: str) -> dict:
     #    assign to `response`
     # 3. Call `response.raise_for_status()`
     # 4. Return `response.json()`
-    raise NotImplementedError()
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            TOKEN_ENDPOINT,
+            data={
+                "grant_type": "authorization_code",
+                "client_id": CLIENT_ID,
+                "redirect_uri": REDIRECT_URI,
+                "code": code,
+                "code_verifier": code_verifier,
+            },
+        )
+        response.raise_for_status()
+        return response.json()
 
 
 async def _refresh_access_token(refresh_token: str) -> dict:
@@ -141,7 +165,17 @@ async def _refresh_access_token(refresh_token: str) -> dict:
     #    assign to `response`
     # 3. Call `response.raise_for_status()`
     # 4. Return `response.json()`
-    raise NotImplementedError()
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            TOKEN_ENDPOINT,
+            data={
+                "grant_type": "refresh_token",
+                "client_id": CLIENT_ID,
+                "refresh_token": refresh_token,
+            },
+        )
+        response.raise_for_status()
+        return response.json()
 
 
 # ==================== OAUTH TOKEN MANAGER ====================
@@ -194,7 +228,48 @@ class OAuthTokenManager:
         #    await `_exchange_code_for_tokens(auth_code, code_verifier)`, assign to `tokens`
         # 7. Call `self._store_tokens(tokens)`;
         #    print f"✅ Authenticated! Token expires in {tokens.get('expires_in')}s\n"
-        raise NotImplementedError()
+        code_verifier, code_challenge = _generate_pkce_pair()
+        state = secrets.token_urlsafe(16)
+
+        code_holder: dict = {}
+        ready_event = Event()
+        callback_thread = Thread(
+            target=_run_callback_server,
+            args=(code_holder, ready_event),
+            daemon=True,
+        )
+        callback_thread.start()
+
+        auth_url = _build_auth_url(code_challenge, state)
+        print("\n🌐 Opening browser for Keycloak login...")
+        print(f"   URL: {auth_url}\n")
+        webbrowser.open(auth_url)
+
+        print(
+            "⏳ Waiting for authentication callback on "
+            "http://localhost:9999/callback ..."
+        )
+        await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: ready_event.wait(timeout=120),
+        )
+
+        if not ready_event.is_set():
+            raise TimeoutError("OAuth callback not received within 120 seconds")
+        if code_holder.get("error"):
+            raise RuntimeError(
+                f"OAuth error from Keycloak: {code_holder['error']}"
+            )
+        if code_holder.get("state") != state:
+            raise RuntimeError("OAuth state mismatch — possible CSRF attack")
+        auth_code = code_holder["code"]
+        if not auth_code:
+            raise RuntimeError("No authorization code received in callback")
+
+        print("🔄 Exchanging authorization code for tokens...")
+        tokens = await _exchange_code_for_tokens(auth_code, code_verifier)
+        self._store_tokens(tokens)
+        print(f"✅ Authenticated! Token expires in {tokens.get('expires_in')}s\n")
 
     def _store_tokens(self, tokens: dict) -> None:
         #TODO:
@@ -202,14 +277,17 @@ class OAuthTokenManager:
         # 2. Set `self._refresh_token = tokens.get("refresh_token")`
         # 3. Get `expires_in = tokens.get("expires_in", 300)`
         # 4. Set `self._expires_at = time.time() + expires_in - 30`  (30s buffer before real expiry)
-        raise NotImplementedError()
+        self._access_token = tokens["access_token"]
+        self._refresh_token = tokens.get("refresh_token")
+        expires_in = tokens.get("expires_in", 300)
+        self._expires_at = time.time() + expires_in - 30
 
     def is_token_expired(self) -> bool:
         """Returns True if the access token is missing or within 30s of expiry"""
         #TODO:
         # 1. Return True if `self._expires_at` is None OR `time.time() >= self._expires_at`,
         #    False otherwise
-        raise NotImplementedError()
+        return self._expires_at is None or time.time() >= self._expires_at
 
     async def refresh(self) -> None:
         """Refresh the access token using the stored refresh_token"""
@@ -220,7 +298,14 @@ class OAuthTokenManager:
         # 3. Await `_refresh_access_token(self._refresh_token)`, assign to `tokens`
         # 4. Call `self._store_tokens(tokens)`
         # 5. Print "✅ Token refreshed"
-        raise NotImplementedError()
+        if not self._refresh_token:
+            raise RuntimeError(
+                "No refresh token available — re-authentication required"
+            )
+        print("🔄 Refreshing access token...")
+        tokens = await _refresh_access_token(self._refresh_token)
+        self._store_tokens(tokens)
+        print("✅ Token refreshed")
 
     async def auth_headers(self) -> dict[str, str]:
         """Return Authorization headers with the current access token"""
@@ -228,4 +313,6 @@ class OAuthTokenManager:
         # 1. If `self._access_token` is not set,
         #    raise RuntimeError("Not authenticated — call authenticate() first")
         # 2. Return {"Authorization": f"Bearer {self._access_token}"}
-        raise NotImplementedError()
+        if not self._access_token:
+            raise RuntimeError("Not authenticated — call authenticate() first")
+        return {"Authorization": f"Bearer {self._access_token}"}
